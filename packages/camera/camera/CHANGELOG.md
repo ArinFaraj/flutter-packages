@@ -1,6 +1,8 @@
-## NEXT
+## 0.12.0+2
 
 * Updates minimum supported SDK version to Flutter 3.38/Dart 3.10.
+* Fixes debug-only `ChangeNotifier` use-after-dispose assertions when an
+  internal camera event is delivered after `CameraController.dispose()`.
 
 ## 0.12.0+1
 

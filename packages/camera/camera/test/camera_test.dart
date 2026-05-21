@@ -3949,6 +3949,83 @@ void main() {
         mockOnCameraErrorEvent.description,
       );
     });
+
+    test('ignores camera errors delivered after dispose', () async {
+      final platform = ControllableCameraPlatform();
+      final errors = <Object>[];
+      CameraPlatform.instance = platform;
+      addTearDown(() async {
+        CameraPlatform.instance = MockCameraPlatform();
+        await platform.closeStreams();
+      });
+
+      final Future<void>? testFuture = runZonedGuarded<Future<void>>(
+        () async {
+          final cameraController = CameraController(
+            const CameraDescription(
+              name: 'cam',
+              lensDirection: CameraLensDirection.back,
+              sensorOrientation: 90,
+            ),
+            ResolutionPreset.max,
+          );
+          await cameraController.initialize();
+          await cameraController.dispose();
+
+          platform.cameraErrorController.add(mockOnCameraErrorEvent);
+          await Future<void>.delayed(Duration.zero);
+        },
+        (Object error, StackTrace stackTrace) {
+          errors.add(error);
+        },
+      );
+      await testFuture;
+
+      expect(errors, isEmpty);
+    });
+
+    test('ignores initialization completion after dispose', () async {
+      final platform = ControllableCameraPlatform(controlInitialization: true);
+      final errors = <Object>[];
+      CameraPlatform.instance = platform;
+      addTearDown(() async {
+        CameraPlatform.instance = MockCameraPlatform();
+        await platform.closeStreams();
+      });
+
+      final Future<void>? testFuture = runZonedGuarded<Future<void>>(
+        () async {
+          final cameraController = CameraController(
+            const CameraDescription(
+              name: 'cam',
+              lensDirection: CameraLensDirection.back,
+              sensorOrientation: 90,
+            ),
+            ResolutionPreset.max,
+          );
+          final Future<void> initializeFuture = cameraController.initialize();
+          await platform.initializeCameraCalled.future;
+
+          final Future<void> disposeFuture = cameraController.dispose();
+          platform.cameraInitializedController.add(
+            mockOnCameraInitializedEvent,
+          );
+
+          try {
+            await initializeFuture;
+            await disposeFuture;
+          } catch (error) {
+            errors.add(error);
+          }
+        },
+        (Object error, StackTrace stackTrace) {
+          errors.add(error);
+        },
+      );
+      await testFuture;
+
+      expect(errors, isEmpty);
+    });
   });
 }
 
@@ -4152,6 +4229,52 @@ class MockCameraPlatform extends Mock
   ) async => super.noSuchMethod(
     Invocation.method(#setVideoStabilizationMode, <Object?>[cameraId, mode]),
   );
+}
+
+class ControllableCameraPlatform extends MockCameraPlatform {
+  ControllableCameraPlatform({this.controlInitialization = false});
+
+  final bool controlInitialization;
+  final StreamController<CameraInitializedEvent> cameraInitializedController =
+      StreamController<CameraInitializedEvent>.broadcast();
+  final StreamController<CameraErrorEvent> cameraErrorController =
+      StreamController<CameraErrorEvent>.broadcast();
+  final StreamController<DeviceOrientationChangedEvent>
+  deviceOrientationController =
+      StreamController<DeviceOrientationChangedEvent>.broadcast();
+  final Completer<void> initializeCameraCalled = Completer<void>();
+
+  @override
+  Future<void> initializeCamera(
+    int? cameraId, {
+    ImageFormatGroup? imageFormatGroup = ImageFormatGroup.unknown,
+  }) async {
+    if (!initializeCameraCalled.isCompleted) {
+      initializeCameraCalled.complete();
+    }
+  }
+
+  @override
+  Stream<CameraInitializedEvent> onCameraInitialized(int cameraId) {
+    if (controlInitialization) {
+      return cameraInitializedController.stream;
+    }
+    return Stream<CameraInitializedEvent>.value(mockOnCameraInitializedEvent);
+  }
+
+  @override
+  Stream<CameraErrorEvent> onCameraError(int cameraId) =>
+      cameraErrorController.stream;
+
+  @override
+  Stream<DeviceOrientationChangedEvent> onDeviceOrientationChanged() =>
+      deviceOrientationController.stream;
+
+  Future<void> closeStreams() async {
+    await cameraInitializedController.close();
+    await cameraErrorController.close();
+    await deviceOrientationController.close();
+  }
 }
 
 class MockCameraDescription extends CameraDescription {
